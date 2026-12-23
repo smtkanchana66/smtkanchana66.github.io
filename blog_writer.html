@@ -120,6 +120,11 @@ button{cursor:pointer}
 .image-card-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;background:rgba(255,255,255,.85);opacity:0}
 .image-card:hover .image-card-overlay{opacity:1}
 .overlay-btn{width:32px;height:32px;padding:0}.overlay-btn.danger{color:#c00}
+.pdf-thumb{display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:24px;color:#c00;background:#f4f4f4}
+.picker-img.pdf-thumb{flex-direction:column;font-size:18px;padding:4px;overflow:hidden}
+.picker-img.pdf-thumb small{font-size:11px;color:#000;overflow-wrap:anywhere;text-align:center}
+.rich-editor .pdf-embed{margin:12px 0;padding:14px;border:1px solid #000;background:#f4f4f4;user-select:all}
+.rich-editor .pdf-embed::before{content:"PDF: ";font-weight:bold;color:#c00}
 .image-selected-badge{display:none}
 #previewPanel{overflow-y:auto;justify-content:center;align-items:flex-start;padding:24px}
 .preview-article{max-width:800px;width:100%}
@@ -243,6 +248,7 @@ button{cursor:pointer}
         <div class="toolbar-sep"></div>
         <button class="toolbar-btn" title="Link" onmousedown="event.preventDefault()" onclick="insertLink()">🔗</button>
         <button class="toolbar-btn" title="Insert Image" onclick="openImagePicker()">🖼</button>
+        <button class="toolbar-btn" title="Insert PDF" onmousedown="event.preventDefault()" onclick="openImagePicker('pdf')" style="font-size:12px;font-weight:700">PDF</button>
         <button class="toolbar-btn" title="Inline Code" onclick="insertInlineCode()" style="font-family:'Courier New',monospace;font-size:12px;font-weight:700;letter-spacing:-0.5px">&lt;/&gt;</button>
         <div class="toolbar-sep"></div>
         <button class="toolbar-btn" title="Insert Table" onclick="openTableModal()" style="font-size:13px;font-weight:700">⊞</button>
@@ -385,20 +391,20 @@ button{cursor:pointer}
     <!-- Images Panel -->
     <div class="panel" id="imagesPanel">
       <div class="images-header">
-        <h2>🖼 Image Library</h2>
+        <h2>🖼 Image &amp; PDF Library</h2>
         <div style="display:flex;gap:8px">
-          <button class="action-btn btn-ghost" onclick="document.getElementById('bulkUpload').click()">Upload Images</button>
-          <input type="file" id="bulkUpload" multiple accept="image/*" style="display:none" onchange="bulkUploadImages(event)">
+          <button class="action-btn btn-ghost" onclick="document.getElementById('bulkUpload').click()">Upload Files</button>
+          <input type="file" id="bulkUpload" multiple accept="image/*,.pdf,application/pdf" style="display:none" onchange="bulkUploadImages(event)">
         </div>
       </div>
       <div class="images-body">
         <!-- Upload zone -->
         <div class="upload-zone" id="mainUploadZone"
           ondragover="mainDragOver(event)" ondrop="mainDrop(event)" ondragleave="mainDragLeave()">
-          <input type="file" multiple accept="image/*" onchange="bulkUploadImages(event)">
+          <input type="file" multiple accept="image/*,.pdf,application/pdf" onchange="bulkUploadImages(event)">
           <div class="upload-icon">☁</div>
-          <div class="upload-title">Drop images here</div>
-          <div class="upload-sub">Supports JPG, PNG, GIF, WebP, SVG — organized by post folder</div>
+          <div class="upload-title">Drop images or PDFs here</div>
+          <div class="upload-sub">Supports JPG, PNG, GIF, WebP, SVG, PDF — organized by post folder</div>
         </div>
 
         <!-- Folder filter -->
@@ -531,13 +537,13 @@ button{cursor:pointer}
 <!-- Modal: Image picker (insert into editor) -->
 <div class="modal-overlay" id="imagePickerModal">
   <div class="modal image-picker">
-    <h3>Insert Image</h3>
+    <h3 id="pickerTitle">Insert Image</h3>
     <div class="image-picker-grid" id="imagePickerGrid"></div>
     <div style="display:flex;gap:8px;margin-bottom:12px">
       <input type="text" id="imagePickerUrl" placeholder="Or enter image URL / path…" style="flex:1;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:7px;padding:8px 12px;font-family:inherit;font-size:13px;outline:none;">
       <button class="small-btn" onclick="insertImageFromUrl()">Use URL</button>
     </div>
-    <div style="font-size:11px;color:var(--text3);margin-bottom:12px">Click image to select, then Insert — or upload a new one below</div>
+    <div style="font-size:11px;color:var(--text3);margin-bottom:12px">Click a file to select, then Insert — or upload a new one below</div>
     <div style="display:flex;gap:8px;align-items:center">
       <button class="action-btn btn-ghost" onclick="document.getElementById('pickerFileInput').click()">Upload & Insert</button>
       <input type="file" id="pickerFileInput" accept="image/*" style="display:none" onchange="uploadAndInsert(event)">
@@ -612,6 +618,7 @@ button{cursor:pointer}
   <span id="toastMsg"></span>
 </div>
 
+<script src="pdf-render.js"></script>
 <script>
 // ══════════════════════════════════════════════
 // STATE
@@ -710,7 +717,7 @@ function externalizeCover(raw) {
 function isEmptyPost(p) {
   var txt = String(p.content || '').replace(/<[^>]*>/g, '').replace(/&nbsp;|\s/g, '');
   return !p.title && !p.slug && !p.excerpt && !p.category && !txt && !(p.tags && p.tags.length) && !p.image &&
-    !/<img|<table|<hr|<pre/i.test(p.content || '');
+    !/<img|<table|<hr|<pre|pdf-embed/i.test(p.content || '');
 }
 
 async function init() {
@@ -1393,20 +1400,36 @@ function handleEditorKeydown(e) {
 // ══════════════════════════════════════════════
 // IMAGE LIBRARY
 // ══════════════════════════════════════════════
+function isPdfFile(f) { return f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''); }
+function isPdf(item) { return item.type === 'application/pdf'; }
+function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+// HTML placed into the post for a library item or URL
+function mediaHtml(path, name, pdf) {
+  var p = escAttr(path), n = escAttr(name);
+  if (pdf) return '<div class="pdf-embed" contenteditable="false" data-pdf="' + p + '" data-name="' + n + '"><a href="' + p + '">' + n + '</a></div><p><br></p>';
+  return '<img src="' + p + '" alt="' + n + '" data-path="' + p + '"><p><br></p>';
+}
+
 function addImageToLibrary(file) {
   return new Promise(function(resolve) {
     var reader = new FileReader();
     reader.onload = function(ev) {
+      var pdf = isPdfFile(file);
+      // PDF names are made URL-safe: "My Report (v2).pdf" -> "My-Report-v2.pdf"
+      var name = pdf ? (file.name.replace(/\.pdf$/i, '').replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '') || 'file') + '.pdf' : file.name;
       var img = {
         id: 'img_' + Date.now() + '_' + Math.random().toString(36).slice(2),
-        name: file.name,
-        folder: 'images',
-        path: '/images/' + file.name,
+        name: name,
+        folder: pdf ? 'pdf' : 'images',
+        path: (pdf ? '/pdf/' : '/images/') + name,
         dataUrl: ev.target.result,
         size: file.size,
-        type: file.type,
+        type: pdf ? 'application/pdf' : file.type,
         addedAt: new Date().toISOString()
       };
+      if (pdf) images.filter(function(i){ return i.path === img.path; }).forEach(function(old) {
+        images.splice(images.indexOf(old), 1); idbDel(old.id); // same name replaces the old file
+      });
       images.unshift(img);
       idbPut(img);
       renderImageLibrary();
@@ -1424,7 +1447,7 @@ function bulkUploadImages(e) {
     addImageToLibrary(f).then(function(img) {
       done++;
       if (done === files.length)
-        showToast(done + ' image' + (done > 1 ? 's' : '') + ' added — path: /images/' + img.name, 'success');
+        showToast(done + ' file' + (done > 1 ? 's' : '') + ' added — path: ' + img.path, 'success');
     });
   });
   e.target.value = '';
@@ -1443,9 +1466,9 @@ function renderImageLibrary() {
 
   var filtered = currentFolder === 'all' ? images : images.filter(function(i){ return i.folder === currentFolder; });
   var countEl = document.getElementById('imagesCount');
-  if (countEl) countEl.textContent = filtered.length + ' image' + (filtered.length !== 1 ? 's' : '');
+  if (countEl) countEl.textContent = filtered.length + ' file' + (filtered.length !== 1 ? 's' : '');
   var labelEl = document.getElementById('imagesGridLabel');
-  if (labelEl) labelEl.textContent = currentFolder === 'all' ? 'All Images' : currentFolder;
+  if (labelEl) labelEl.textContent = currentFolder === 'all' ? 'All files' : currentFolder;
 
   var grid = document.getElementById('imageGrid');
   if (!grid) return;
@@ -1457,15 +1480,16 @@ function renderImageLibrary() {
 
   grid.innerHTML = filtered.map(function(img) {
     return '<div class="image-card" id="imgcard_' + img.id + '">' +
-      '<img class="image-card-thumb" src="' + img.dataUrl + '" alt="' + img.name + '" loading="lazy">' +
+      (isPdf(img) ? '<div class="image-card-thumb pdf-thumb">PDF</div>' : '<img class="image-card-thumb" src="' + img.dataUrl + '" alt="' + img.name + '" loading="lazy">') +
       '<div class="image-card-body">' +
         '<div class="image-card-name" title="' + img.name + '">' + img.name + '</div>' +
-        '<div class="image-card-meta">/images/' + img.name + ' · ' + formatSize(img.size) + '</div>' +
+        '<div class="image-card-meta">' + img.path + ' · ' + formatSize(img.size) + '</div>' +
       '</div>' +
       '<div class="image-card-overlay">' +
         '<button class="overlay-btn" title="Preview" onclick="previewImage(\'' + img.id + '\')">👁</button>' +
         '<button class="overlay-btn" title="Insert into post" onclick="insertImageFromLibrary(\'' + img.id + '\')">+</button>' +
         '<button class="overlay-btn" title="Copy path" onclick="copyImagePath(\'' + img.id + '\')">⧉</button>' +
+        (isPdf(img) ? '<button class="overlay-btn" title="Download file for your /pdf folder" onclick="downloadFile(\'' + img.id + '\')">⬇</button>' : '') +
         '<button class="overlay-btn danger" title="Delete" onclick="deleteImage(\'' + img.id + '\')">✕</button>' +
       '</div>' +
       '<div class="image-selected-badge">✓</div>' +
@@ -1488,9 +1512,21 @@ function createFolder() {
 function previewImage(id) {
   var img = images.find(function(i){ return i.id === id; });
   if (!img) return;
+  if (isPdf(img)) {
+    var bytes = Uint8Array.from(atob(img.dataUrl.split(',')[1]), function(c){ return c.charCodeAt(0); });
+    window.open(URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' })), '_blank');
+    return;
+  }
   document.getElementById('imgPreviewLarge').src = img.dataUrl;
   document.getElementById('imgPreviewName').textContent = img.name;
   openModal('imgPreviewModal');
+}
+
+function downloadFile(id) {
+  var item = images.find(function(i){ return i.id === id; });
+  if (!item) return;
+  var a = document.createElement('a');
+  a.href = item.dataUrl; a.download = item.name; a.click();
 }
 
 function copyImagePath(id) {
@@ -1526,8 +1562,7 @@ function insertImageFromLibrary(id) {
       sel.removeAllRanges();
       sel.addRange(r);
     }
-    document.execCommand('insertHTML', false,
-      '<img src="' + path + '" alt="' + img.name + '" data-path="' + path + '"><p><br></p>');
+    document.execCommand('insertHTML', false, mediaHtml(path, img.name, isPdf(img)));
     autoSave();
     showToast('Inserted — path: ' + path, 'success');
   }, 50);
@@ -1541,12 +1576,11 @@ function handlePaste(e) {
   // Pasting an image file
   var items = clipData.items;
   for (var i = 0; i < items.length; i++) {
-    if (items[i].type.startsWith('image/')) {
+    if (items[i].type.startsWith('image/') || items[i].type === 'application/pdf') {
       e.preventDefault();
       var file = items[i].getAsFile();
       addImageToLibrary(file).then(function(imgObj) {
-        document.execCommand('insertHTML', false,
-          '<img src="' + imgObj.path + '" alt="' + imgObj.name + '" data-path="' + imgObj.path + '"><p><br></p>');
+        document.execCommand('insertHTML', false, mediaHtml(imgObj.path, imgObj.name, isPdf(imgObj)));
         autoSave();
       });
       return;
@@ -1613,6 +1647,7 @@ function handlePaste(e) {
 // ── Image picker modal
 // Save editor selection before picker modal steals focus
 var pickerSavedRange = null;
+var pickerKind = 'image';
 
 // Prevent editor blur when clicking Insert Image button
 (function() {
@@ -1620,21 +1655,28 @@ var pickerSavedRange = null;
   if (btn) btn.addEventListener('mousedown', function(e){ e.preventDefault(); });
 })();
 
-function openImagePicker() {
+function openImagePicker(kind) {
+  pickerKind = kind === 'pdf' ? 'pdf' : 'image';
+  var pdf = pickerKind === 'pdf';
+  var items = images.filter(function(i){ return isPdf(i) === pdf; });
+  document.getElementById('pickerTitle').textContent = pdf ? 'Insert PDF' : 'Insert Image';
+  document.getElementById('imagePickerUrl').placeholder = pdf ? 'Or enter a PDF path, e.g. /pdf/report.pdf' : 'Or enter image URL / path…';
+  document.getElementById('pickerFileInput').accept = pdf ? '.pdf,application/pdf' : 'image/*';
   // Save cursor position NOW before modal opens
   var editor = document.getElementById('richEditor');
   var sel = window.getSelection();
   pickerSavedRange = null;
-  if (sel && sel.rangeCount > 0) {
+  if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
     try { pickerSavedRange = sel.getRangeAt(0).cloneRange(); } catch(e) {}
   }
 
   selectedPickerImage = null;
   var grid = document.getElementById('imagePickerGrid');
-  if (images.length === 0) {
-    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:var(--text3);padding:24px;font-size:13px">No images yet — upload one below or paste a URL</div>';
+  if (items.length === 0) {
+    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:var(--text3);padding:24px;font-size:13px">Nothing here yet — upload a file below or enter a path</div>';
   } else {
-    grid.innerHTML = images.map(function(img) {
+    grid.innerHTML = items.map(function(img) {
+      if (pdf) return '<div class="picker-img pdf-thumb" onclick="selectPickerImage(\'' + img.id + '\', this)">PDF<small>' + img.name + '</small></div>';
       return '<img class="picker-img" src="' + img.dataUrl + '" alt="' + img.name + '" title="' + img.name + '" onclick="selectPickerImage(\'' + img.id + '\', this)">';
     }).join('');
   }
@@ -1667,8 +1709,8 @@ function confirmImagePicker() {
     if (!img) return;
     closeModal('imagePickerModal');
     var path = img.path || ('/images/' + img.name);
-    insertAtSavedRange('<img src="' + path + '" alt="' + img.name + '" data-path="' + path + '"><p><br></p>');
-    showToast('Image inserted — path: ' + path, 'success');
+    insertAtSavedRange(mediaHtml(path, img.name, isPdf(img)));
+    showToast('Inserted — path: ' + path, 'success');
   } else {
     insertImageFromUrl();
   }
@@ -1676,17 +1718,19 @@ function confirmImagePicker() {
 
 function insertImageFromUrl() {
   var url = document.getElementById('imagePickerUrl').value.trim();
-  if (!url) { showToast('Select an image or enter a URL', 'error'); return; }
+  if (!url) { showToast('Select a file or enter a URL', 'error'); return; }
   closeModal('imagePickerModal');
-  insertAtSavedRange('<img src="' + url + '" alt="image"><p><br></p>');
+  var pdf = pickerKind === 'pdf';
+  insertAtSavedRange(mediaHtml(url, pdf ? url.split('/').pop() : 'image', pdf));
 }
 
 function uploadAndInsert(e) {
   var file = e.target.files[0];
   if (!file) return;
+  if (isPdfFile(file) !== (pickerKind === 'pdf')) { showToast('Wrong file type', 'error'); e.target.value = ''; return; }
   addImageToLibrary(file).then(function(img) {
     closeModal('imagePickerModal');
-    insertAtSavedRange('<img src="' + img.path + '" alt="' + img.name + '" data-path="' + img.path + '"><p><br></p>');
+    insertAtSavedRange(mediaHtml(img.path, img.name, isPdf(img)));
     showToast('Inserted — path: ' + img.path, 'success');
   });
   e.target.value = '';
@@ -1698,12 +1742,12 @@ function mainDragLeave() { document.getElementById('mainUploadZone').classList.r
 function mainDrop(e) {
   e.preventDefault();
   document.getElementById('mainUploadZone').classList.remove('drag-over');
-  var files = Array.from(e.dataTransfer.files).filter(function(f){ return f.type.startsWith('image/'); });
+  var files = Array.from(e.dataTransfer.files).filter(function(f){ return f.type.startsWith('image/') || isPdfFile(f); });
   var done = 0;
   files.forEach(function(f) {
     addImageToLibrary(f).then(function(img) {
       done++;
-      if (done === files.length) showToast(done + ' image' + (done>1?'s':'') + ' added — path: /images/' + img.name, 'success');
+      if (done === files.length) showToast(done + ' file' + (done>1?'s':'') + ' added — path: ' + img.path, 'success');
     });
   });
 }
@@ -1807,6 +1851,10 @@ function updatePreview() {
   document.getElementById('previewExcerpt').textContent = excerpt;
   document.getElementById('previewDate').textContent = date ? formatDateLong(date) : '';
   document.getElementById('previewContent').innerHTML = content;
+  document.querySelectorAll('#previewContent .pdf-embed').forEach(function(box) {
+    var item = images.find(function(i){ return i.path === box.getAttribute('data-pdf'); });
+    if (item) box.pdfSrc = item.dataUrl;
+  });
 
   const cover = document.getElementById('previewCover');
   if (coverSrc) { cover.src = coverSrc; cover.style.display = 'block'; }
